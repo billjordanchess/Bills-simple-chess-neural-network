@@ -83,7 +83,7 @@ int main()
 
     cout << " " << endl;
     cout << "Deep Basic Chess Engine" << endl;
-    cout << "Version 1.3, 18/10/26" << endl;
+    cout << "Version 1.4, 6/12/26" << endl;
     cout << "Copyright 2026 Bill Jordan" << endl;
     cout << "Enter help for help." << endl;
     cout << " " << endl;
