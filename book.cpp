@@ -1,4 +1,4 @@
-#include "globals.h"
+#include "globals.h"//18/10
 
 char lines[100][80];
 move_data book_list[MOVE_STACK];
@@ -73,7 +73,7 @@ int Book()
 		return 0;
 	else
 	{
-		r = Random(m);
+		r = RandomBook(m);
 		move_start = matches[r][0];
 		move_dest = matches[r][1];
 		return 1;

@@ -2,7 +2,7 @@
 
 using namespace std;
 
-#include "globals.h"
+#include "globals.h"//18/10
 
 const int MARGIN = 100;
 
@@ -173,7 +173,7 @@ static int Search(int alpha, int beta, int depth)
         else
         {
             d = depth - 3;
-            if (move_list[i].score > CAPTURE_SCORE || count == 1 || check == 1)
+            if (board[move_list[i].to] != EMPTY || count == 1 || check == 1)
             {
                 d = depth - 1;
             }
@@ -405,7 +405,8 @@ static void DisplayPV(int i)
             break;
         cout << " ";
         Alg(hash_from, hash_to);
-        MakeMove(hash_from, hash_to);
+        if (!MakeMove(hash_from, hash_to))
+            break;
     }
     while (ply)
         UnMakeMove();

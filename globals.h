@@ -73,12 +73,12 @@ struct move_data {
 struct game_data {
 	int from;
 	int to;
-	unsigned int flags; 
+	unsigned int flags;
 	int capture;
 	int fifty;
-	int castle; 
+	int castle;
 	int promote;
-	int castle_k[2]; 
+	int castle_k[2];
 	int castle_q[2];
 	BITBOARD hashkey;
 	BITBOARD lock;
@@ -228,3 +228,10 @@ void InitWeights();
 int SaveWeights(int epochs, U64 time);
 int LoadWeights();
 
+// Neural network training options
+int GetHiddenSize();
+bool SetHiddenSize(int size);
+float GetLearningRate();
+void SetLearningRate(float rate);
+extern int games_per_side;
+extern U64 training_time;

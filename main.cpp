@@ -1,6 +1,8 @@
 #include <windows.h>
 #include <sys/timeb.h>
 #include <fstream>
+#include <sstream>
+#include <cmath>
 
 #include "globals.h"
 
@@ -40,6 +42,8 @@ void think();
 int LoadDiagram(string file_name);
 int TestMat();
 int Reps();
+void Free();
+void ShowSettings(int epoch_number);
 
 int flip = 0;
 int turn = 0;
@@ -51,11 +55,15 @@ int epochs = 0;
 int highest_match = 0;
 int lowest_diff = 1000000;
 
-ofstream logfile("train_log.txt");
+int games_per_side = 100;
+U64 training_time = 0;
+
+extern int total;
 
 int move_start, move_dest;
 void z();
 
+void ResetTrainingHistory();
 void PlayOpening(int);
 int PlayGame(const int x, const int first, const int second);
 
@@ -66,17 +74,15 @@ move_data engine_move;
 int main()
 {
     string command;
-    string sFen;
     string sText;
 
     max_depth = 8;
 
     int number = 1;
-    int start_epoch = 1;
     highest_match = 0;
     lowest_diff = 1000000;
-    float highest_percent = 0;
-    int epoch_number = 10;
+    highest_percent = 0;
+    int epoch_number = 100;
 
     hits = 0;
     moves = 0;
@@ -96,7 +102,87 @@ int main()
     while (true)
     {
         cout << "Enter move or command> ";
-        cin >> command;
+        if (!(cin >> command)) break;
+        if (command == "neurons" || command == "rate" || command == "games" ||
+            command == "number" || command == "n")
+        {
+            string line, extra;
+            getline(cin, line);
+            if (line.find_first_not_of(" \t\r") == string::npos)
+            {
+                cout << "Value> ";
+                if (!getline(cin, line)) break;
+            }
+            istringstream values(line);
+            if (command == "rate")
+            {
+                float rate;
+
+                if (!(values >> rate) || (values >> extra))
+                    cout << "Invalid learning rate." << endl;
+                else if (rate >= 0.0001f && rate <= 0.01f)
+                {
+                    SetLearningRate(rate);
+                    cout << "Learning rate " << rate << endl;
+                }
+                else
+                    cout << "Learning rate must be 0.0001 to 0.01." << endl;
+            }
+            else
+            {
+                int value;
+                if (!(values >> value) || (values >> extra) || value <= 0)
+                    cout << "Invalid value." << endl;
+                else if (command == "neurons")
+                {
+                    int old_size = GetHiddenSize();
+                    if (!SetHiddenSize(value))
+                        cout << "Choose 1 to 1024 neurons." << endl;
+                    else if (old_size != value)
+                    {
+                        ResetTrainingHistory();
+                        cout << "New network initialised." << endl;
+                    }
+                }
+                else if (command == "games")
+                {
+                    if (value <= 200 && value % 2 == 0)
+                        games_per_side = value / 2;
+                    else cout << "Choose an even number from 2 to 200." << endl;
+                }
+                else if (value <= 1000000) epoch_number = value;
+                else cout << "Maximum 1000000 epochs per session." << endl;
+            }
+            continue;
+        }
+        if (command == "settings")
+        {
+            ShowSettings(epoch_number);
+            continue;
+        }
+        if (command == "defaults")
+        {
+            epoch_number = 100;
+            games_per_side = 100;
+            SetLearningRate(0.002f);
+            cout << "Default training settings restored." << endl;
+            ShowSettings(epoch_number);
+            continue;
+        }
+        if (command == "new")
+        {
+            InitWeights();
+            ResetTrainingHistory();
+            cout << "New network initialised." << endl;
+            continue;
+        }
+        if (command == "save")
+        {
+            if (SaveWeights(epochs, training_time) == 0)
+                cout << "Weights saved." << endl;
+            else cout << "Save failed." << endl;
+            continue;
+        }
         if (command == "d")
         {
             DisplayBoard();
@@ -104,15 +190,21 @@ int main()
         }
         if (command == "dis")
         {
-            cout << "Game number> ";
-            cin >> number;
-            DisplayGame(number);
-            continue;
-        }
-        if (command == "number" || command == "n")
-        {
-            cout << "Number of epochs> ";
-            cin >> epoch_number;
+            cout << "Game number (1 to " << total << ")> ";
+
+            if (cin >> number)
+            {
+                if (number >= 1 && number <= total)
+                    DisplayGame(number);
+                else
+                    cout << "Game number out of range." << endl;
+            }
+            else
+            {
+                cin.clear();
+                cin.ignore(10000, '\n');
+                cout << "Invalid game number." << endl;
+            }
             continue;
         }
         if (command == "sb")
@@ -131,10 +223,16 @@ int main()
         }
         if (command == "load")
         {
-            epochs = LoadWeights();
-            cout << "weights loaded" << endl;
-            if (epochs > 6)
-                cout << "epochs " << epochs << endl;
+            int result = LoadWeights();
+            if (result >= 0)
+            {
+                epochs = result;
+                highest_percent = 0;
+                highest_match = 0;
+                lowest_diff = 1000000;
+                cout << "Weights loaded. Epochs " << epochs << endl;
+            }
+            else cout << "Load failed: " << result << endl;
             continue;
         }
         if (command == "play" || command == "p")
@@ -153,6 +251,7 @@ int main()
             {
                 max_depth = depth;
                 fixed_depth = 1;
+                fixed_time = 0;
             }
             continue;
         }
@@ -170,10 +269,12 @@ int main()
         if (command == "train" || command == "t")
         {
             cout << "Let the training continue!" << endl;
-            Train(epochs, epoch_number);
+            if (epochs <= 2147483647 - epoch_number)
+                Train(epochs, epoch_number);
+            else cout << "Epoch counter limit reached." << endl;
             continue;
         }
-        if (command == "test")
+        if (command == "testmat" || command == "test")
         {
             TestMat();
             continue;
@@ -189,8 +290,8 @@ int main()
             continue;
         }
         if (command == "quit")
-            return 0;
-        
+            break;
+
         first_move[0] = 0;
         ply = 0;
         Gen();
@@ -209,11 +310,33 @@ int main()
             NewGame();
         }
     }
+    Free();
+}
+
+void ResetTrainingHistory()
+{
+    epochs = 0;
+    training_time = 0;
+    highest_percent = 0;
+    highest_match = 0;
+    lowest_diff = 1000000;
+}
+
+void ShowSettings(int epoch_number)
+{
+    cout << "Hidden neurons: " << GetHiddenSize() << endl;
+    cout << "Learning rate: " << GetLearningRate() << endl;
+    cout << "Games per epoch: " << games_per_side * 2 << endl;
+    cout << "Epochs per session: " << epoch_number << endl;
+    cout << "Completed epochs: " << epochs << endl;
+    cout << "Training seconds: " << training_time / 1000 << endl;
 }
 
 void Train(int start_epoch, int epoch_number)
 {
-    start_time = GetTime();
+    const long long training_start = GetTime();
+    ofstream logfile("train_log" + to_string(GetHiddenSize()) + ".txt", ios::app);
+    logfile << "Learning rate " << GetLearningRate() << " games " << games_per_side * 2 << endl;
     for (epochs = start_epoch; epochs < start_epoch + epoch_number; epochs++)
     {
         int student_wins = 0;
@@ -221,12 +344,11 @@ void Train(int start_epoch, int epoch_number)
         int match_draws = 0;
         int result;
         int matches = 0;
-        int equal_matches = 0;
         int average_diff = 10000;
 
         hits = 0; moves = 0; diff = 0;
 
-        for (int x = 0; x < 100; x++)
+        for (int x = 0; x < games_per_side; x++)
         {
             result = PlayGame(x, NN_TRAIN, NN_TEACHER);
             if (result == WHITE_WIN)
@@ -236,7 +358,7 @@ void Train(int start_epoch, int epoch_number)
             else if (result == DRAWN)
                 match_draws++;
         }
-        for (int x = 0; x < 100; x++)
+        for (int x = 0; x < games_per_side; x++)
         {
             result = PlayGame(x, NN_TEACHER, NN_TRAIN);
             if (result == WHITE_WIN)
@@ -246,7 +368,7 @@ void Train(int start_epoch, int epoch_number)
             else if (result == DRAWN)
                 match_draws++;
         }
-        float percent = (student_wins + 0.5f * match_draws) / 2.0f;
+        float percent = 100.0f * (student_wins + 0.5f * match_draws) / (2 * games_per_side);
         if (percent > highest_percent)
         {
             highest_percent = percent;
@@ -262,7 +384,7 @@ void Train(int start_epoch, int epoch_number)
             lowest_diff = average_diff;
 
         cout << "epoch " << epochs << endl;
-        cout << "time " << (GetTime() - start_time) / 1000 << " seconds" << endl;
+        cout << "time " << (GetTime() - training_start) / 1000 << " seconds" << endl;
         cout << "Student Wins " << student_wins << endl;
         cout << "Teacher Wins " << teacher_wins << endl;
         cout << "Draws " << match_draws << endl;
@@ -275,12 +397,13 @@ void Train(int start_epoch, int epoch_number)
         cout << "highest match " << highest_match << " % " << endl;
         cout << "lowest centipawns diff " << lowest_diff << endl;
         cout << endl;
-        logfile << "epochs " << epochs << " draws " << draws << endl;
-        logfile << "student wins " << student_wins / 2 << " teacher wins " << teacher_wins / 2 << endl;
+        logfile << "epochs " << epochs << " draws " << match_draws << endl;
+        logfile << "student wins " << student_wins << " teacher wins " << teacher_wins << endl;
         logfile << "percent " << percent << " highest percent " << highest_percent << endl;
     }
-    SaveWeights(epochs, 0);
-    cout << "Weights saved." << endl;
+    training_time += GetTime() - training_start;
+    if (SaveWeights(epochs, training_time) != 0)
+     cout << "Save failed." << endl;
 }
 
 void Match()
@@ -317,12 +440,36 @@ void Match()
 
 void ShowHelp()
 {
-    cout << "d - Displays a game, move by move." << endl;
-    cout << "sb - Loads a fen diagram." << endl;
-    cout << "load - Loads saved weights." << endl;
-    cout << "match - ." << endl;
-    cout << "train or t - Trains the network." << endl;
-    cout << "quit - Quits the program." << endl;
+    cout << "d - Display the board." << endl;
+    cout << "sb - Load a FEN diagram." << endl;
+    cout << "dis - Display a test game." << endl;
+    cout << endl;
+
+    cout << "load - Load saved weights and settings." << endl;
+    cout << "save - Save current weights and settings." << endl;
+    cout << "new - Initialise new weights and reset training history." << endl;
+    cout << endl;
+
+    cout << "train or t - Train the network." << endl;
+    cout << "match - Play 200 test games without training." << endl;
+    cout << endl;
+
+    cout << "n [100] - Epochs per training session." << endl;
+    cout << "neurons [64] - Network size (1 to 1024)." << endl;
+    cout << "rate [0.002] - Learning rate (0.0001 to 0.01)." << endl;
+    cout << "games [200] - Games per epoch (even, 2 to 200)." << endl;
+    cout << endl;
+
+    cout << "settings - Display current training settings." << endl;
+    cout << "defaults - Restore default training options." << endl;
+    cout << endl;
+
+    cout << "test - Test material." << endl;
+    cout << "help - Display commands." << endl;
+    cout << "quit - Quit the program." << endl;
+    cout << endl;
+
+    cout << "Values in brackets are defaults." << endl;
 }
 
 int PlayGame(const int x, const int first, const int second)
@@ -393,7 +540,6 @@ int ParseMove(string s)
 
 int GetResult()
 {
-    int i;
     int flag = 0;
 
     SetMaterial();
@@ -412,14 +558,14 @@ int GetResult()
     ply = 0;
 
     Gen();
-    for (i = 0; i < first_move[1]; ++i)
+    for (int i = 0; i < first_move[1]; ++i)
         if (MakeMove(move_list[i].from, move_list[i].to))
         {
             UnMakeMove();
             flag = 1;
             break;
         }
-    if (i == first_move[1] && flag == 0)
+    if (flag == 0)
     {
         if (Attack(xside, kingloc[side]))
         {
@@ -483,27 +629,31 @@ int LoadDiagram(string file_name)
     string fen_text;
     getline(file, fen_text);
 
-    int x, n = 0;
     int c = 0, i = 0, j;
 
     memset(pawn_mat, 0, sizeof(pawn_mat));
     memset(piece_mat, 0, sizeof(piece_mat));
 
-    for (x = 0; x < 64; x++)
+    for (int x = 0; x < 64; x++)
     {
         board[x] = EMPTY;
         color[x] = EMPTY;
     }
-
-    while (fen_text[c])
+    while (fen_text[c] && fen_text[c] != ' ')
     {
-        if (fen_text[c] >= '0' && fen_text[c] <= '8')
-            i += fen_text[c] - 48;
-        if (fen_text[c] == '\\')
+        if (fen_text[c] >= '1' && fen_text[c] <= '8')
+        {
+            i += fen_text[c] - '0';
+            c++;
+            continue;
+        }
+        if (fen_text[c] == '/')
         {
             c++;
             continue;
-        }          
+        }
+        if (i >= 64)
+            break;
         j = Flip[i];
 
         switch (fen_text[c])

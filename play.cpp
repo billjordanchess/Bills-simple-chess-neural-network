@@ -1,13 +1,14 @@
 #include "globals.h"
+#include <cstdlib>
 
 int NN_Play(const int);
 int NN_Train(const int, const int);
-
 int CaptureSearch();
 int SelectMove(const int from);
-
 int Reps2();
 bool IsMate();
+bool CanMove();
+int ReCaptureSearch(int taker, const int sq);
 
 extern int hits, moves;
 extern int move_start, move_dest;
@@ -23,10 +24,6 @@ void z()
     _getch();
 }
 
-bool CanMove();
-
-int ReCaptureSearch(int taker, const int sq);
-
 void play(int nn)
 {
     int bestscore = -10000;
@@ -38,98 +35,96 @@ void play(int nn)
     root_move = {};
 
     ply = 0;
-    Gen();
+    first_move[0] = 0;
+    Gen();;
 
     int lastmove = first_move[1];
 
     for (int i = 0; i < lastmove; i++)
     {
-        int from = move_list[i].from;
-        int to = move_list[i].to;
+        move_data candidate = move_list[i];
+        int from = candidate.from;
+        int to = candidate.to;
 
         if (!MakeMove(from, to))
             continue;
 
-        if (Reps2() || fifty >= 50)
-        {
-            if (count == 0)
-                root_move = move_list[i];
-
-            count++;
-            UnMakeMove();
-            continue;
-        }
-
         count++;
 
-        if (Attack(xside, kingloc[side]))
+        // Checkmate takes precedence over draw adjudication.
+        bool check = Attack(xside, kingloc[side]);
+        if (check && IsMate())
         {
-            if (IsMate())
-            {
-                UnMakeMove();
-                root_move = move_list[i];
-                break;
-            }
-        }
-        else if (piece_mat[side] == 0 && !CanMove())
-        {
+            root_move = candidate;
+            train_move = candidate;
+            bestscore = 10000;
+            best_train_score = 10000;
+            teacher_score = 10000;
             UnMakeMove();
-            continue;
+            break;
         }
 
-        int mat = piece_mat[xside] + pawn_mat[xside]
-            - piece_mat[side] - pawn_mat[side];
+        int score = 0;
+        int score2 = 0;
 
-        int see = -CaptureSearch();
-        int target = 0;
-        int eval = 0;
+        // Retain the original fifty counter threshold.
+        bool draw = Reps2() || fifty >= 50;
 
-        if (nn == NN_TRAIN)
+        if (!draw && !check && !CanMove())
+            draw = true;
+
+        if (!draw)
         {
-            target = -Eval();
-            eval = NN_Train(side, target);
-        }
-        else if (nn == NN_PLAY)
-        {
-            eval = NN_Play(side);
-        }
-        else if (nn == NN_TEACHER)
-        {
-            eval = -Eval();
-        }
+            int mat = piece_mat[xside] + pawn_mat[xside]
+                - piece_mat[side] - pawn_mat[side];
 
-        int score = mat + see + eval;
+            int see = -CaptureSearch();
+            int target = 0;
+            int eval = 0;
 
-        if (score > bestscore)
+            // The NN predicts the positional score for the player
+            // who just moved, using inputs indexed by side to move.
+            if (nn == NN_TRAIN)
+            {
+                target = -Eval();
+                eval = NN_Train(side, target);
+            }
+            else if (nn == NN_PLAY)
+            {
+                eval = NN_Play(side);
+            }
+            else if (nn == NN_TEACHER)
+            {
+                eval = -Eval();
+            }
+
+            score = mat + see + eval;
+            score2 = mat + see + target;
+        }
+        if (count == 1 || score > bestscore)
         {
             bestscore = score;
-            root_move = move_list[i];
+            root_move = candidate;
 
             if (nn == NN_TRAIN)
-                teacher_score = mat + see + target;
+                teacher_score = score2;
         }
-
         if (nn == NN_TRAIN)
         {
-            int score2 = mat + see + target;
-
-            if (score2 > best_train_score)
+            if (count == 1 || score2 > best_train_score)
             {
                 best_train_score = score2;
-                train_move = move_list[i];
+                train_move = candidate;
             }
         }
 
         UnMakeMove();
-
-        if (nn != NN_TRAIN && score > 9900)
-            break;
     }
-
-    if (nn == NN_TRAIN)
+    if (nn == NN_TRAIN && count > 0)
     {
         moves++;
-        diff += llabs((long long)teacher_score - bestscore);
+
+       diff += std::llabs((long long)teacher_score - bestscore);
 
         if (train_move.from == root_move.from &&
             train_move.to == root_move.to)
@@ -157,16 +152,12 @@ int CaptureSearch()
         to = move_list[i].to;
 
         if (best >= piece_value[board[to]])
-        {
             continue;
-        }
 
         score = ReCaptureSearch(from, to);
 
         if (score > best)
-        {
             best = score;
-        }
     }
     return best;
 }
@@ -174,10 +165,9 @@ int CaptureSearch()
 bool IsMate()
 {
     Gen();
-    int firstmove = first_move[1];
-    int lastmove = first_move[2];
+    int firstmove = first_move[ply];
+    int lastmove = first_move[ply + 1];
     int from, to;
-
     for (int i = firstmove; i < lastmove; i++)
     {
         SelectMove(i);
@@ -185,14 +175,10 @@ bool IsMate()
         to = move_list[i].to;
 
         if (!MakeMove(from, to))
-        {
             continue;
-        }
+
         UnMakeMove();
         return false;
     }
     return true;
 }
-
-
-

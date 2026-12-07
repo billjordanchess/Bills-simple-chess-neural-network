@@ -1,7 +1,11 @@
+#include <random>
+
 #include "globals.h"
 
+U64 Random64();
 bool LookUp(const int s);
 void AddHash(const int s, const move_data m);
+void Free();
 
 U64 hashkey[2][6][64];
 U64 lock[2][6][64];
@@ -28,21 +32,22 @@ void RandomizeHash()
     for (int p = 0; p < 6; p++)
         for (int x = 0; x < 64; x++)
         {
-            hashkey[WHITE][p][x] = Random(HASHSIZE);
-            hashkey[BLACK][p][x] = Random(HASHSIZE);
-            lock[WHITE][p][x] = Random(HASHSIZE);
-            lock[BLACK][p][x] = Random(HASHSIZE);
+            hashkey[WHITE][p][x] = Random64();
+            hashkey[BLACK][p][x] = Random64();
+            lock[WHITE][p][x] = Random64();
+            lock[BLACK][p][x] = Random64();
         }
-    hashpos[WHITE] = new hashp[MAXHASH];
-    hashpos[BLACK] = new hashp[MAXHASH];
+    hashpos[WHITE] = new hashp[MAXHASH]();
+    hashpos[BLACK] = new hashp[MAXHASH]();
 }
 
-int Random(const int x)
+U64 Random64()
 {
-    return rand() % x;
+    static std::mt19937_64 generator(12345);
+    return generator();
 }
 
-void Free()//unused
+void Free()
 {
     delete[] hashpos[WHITE];
     delete[] hashpos[BLACK];
@@ -98,8 +103,7 @@ bool LookUp(const int s)
         collisions++;
         return false;
     }
-
-    hash_from = hashpos[s][currentkey].from;
-    hash_to = hashpos[s][currentkey].to;
+    hash_from = hashpos[s][index].from;
+    hash_to = hashpos[s][index].to;
     return true;
 }
